@@ -21,6 +21,8 @@ BLUE = (0, 0, 255)
 YELLOW = (255, 255, 0)
 ORANGE = (255, 165, 0)
 PURPLE = (128, 0, 128)
+GRAY = (128, 128, 128)
+LIGHT_BLUE = (173, 216, 230)
 
 class Paddle:
     """Класс для ракетки игрока"""
@@ -66,18 +68,63 @@ class Ball:
     
     def __init__(self, x: int, y: int):
         self.rect = pygame.Rect(x, y, 15, 15)
+        self.base_speed = 5  # Базовая скорость для расчета
         self.speed_x = 5 * random.choice([-1, 1])
         self.speed_y = -5
         self.color = WHITE
         self.active = True
         self.sticky = False  # Мяч прилипает к ракетке
         self.power_ball = False  # Мяч разрушает блоки за один удар
+        self.speed_multiplier = 1.0  # Множитель скорости
+    
+    def set_speed_multiplier(self, multiplier: float) -> None:
+        """Установка множителя скорости"""
+        self.speed_multiplier = multiplier
+        self._update_speed()
+    
+    def _update_speed(self) -> None:
+        """Обновление скорости на основе множителя"""
+        current_speed = math.sqrt(self.speed_x**2 + self.speed_y**2)
+        if current_speed > 0:
+            # Нормализуем и применяем множитель
+            factor = (self.base_speed * self.speed_multiplier) / current_speed
+            self.speed_x *= factor
+            self.speed_y *= factor
+    
+    def increase_speed(self, factor: float = 1.1) -> None:
+        """Увеличение скорости мяча"""
+        self.speed_multiplier *= factor
+        self._update_speed()
+    
+    def decrease_speed(self, factor: float = 0.9) -> None:
+        """Уменьшение скорости мяча"""
+        self.speed_multiplier *= factor
+        self.speed_multiplier = max(0.3, self.speed_multiplier)  # Минимальная скорость
+        self._update_speed()
+    
+    def reset_speed(self) -> None:
+        """Сброс скорости к стандартной"""
+        self.speed_multiplier = 1.0
+        self._update_speed()
+    
+    def get_speed_level(self) -> str:
+        """Получение текстового описания текущей скорости"""
+        if self.speed_multiplier < 0.7:
+            return "Очень медленно"
+        elif self.speed_multiplier < 0.9:
+            return "Медленно"
+        elif self.speed_multiplier < 1.1:
+            return "Нормально"
+        elif self.speed_multiplier < 1.3:
+            return "Быстро"
+        else:
+            return "Очень быстро"
     
     def move(self) -> None:
         """Перемещение мяча"""
         if self.active and not self.sticky:
-            self.rect.x += self.speed_x
-            self.rect.y += self.speed_y
+            self.rect.x += self.speed_x * self.speed_multiplier
+            self.rect.y += self.speed_y * self.speed_multiplier
             
             # Отскок от стен
             if self.rect.left <= 0 or self.rect.right >= SCREEN_WIDTH:
@@ -93,6 +140,13 @@ class Ball:
         """Отрисовка мяча"""
         if self.active:
             color = YELLOW if self.power_ball else self.color
+            
+            # Изменение цвета в зависимости от скорости
+            if self.speed_multiplier > 1.2:
+                color = ORANGE
+            elif self.speed_multiplier > 1.0:
+                color = LIGHT_BLUE
+            
             pygame.draw.ellipse(screen, color, self.rect)
             pygame.draw.ellipse(screen, WHITE, self.rect, 2)
     
@@ -105,6 +159,7 @@ class Ball:
         self.active = True
         self.sticky = True
         self.power_ball = False
+        # Сохраняем текущий множитель скорости при сбросе
     
     def launch(self) -> None:
         """Запуск мяча с ракетки"""
@@ -125,7 +180,7 @@ class Ball:
             self.speed_x = -math.sin(bounce_angle) * 7
             
             # Ограничение скорости
-            max_speed = 10
+            max_speed = 10 * self.speed_multiplier
             self.speed_x = max(min(self.speed_x, max_speed), -max_speed)
             
             return True
@@ -166,7 +221,7 @@ class Brick:
         # Проверка на выпадение бонуса
         power_up = None
         if destroyed and random.random() < self.power_up_chance:
-            power_up = random.choice(["expand", "shrink", "life", "power_ball"])
+            power_up = random.choice(["expand", "shrink", "life", "power_ball", "speed_up", "speed_down"])
         
         return destroyed, power_up
 
@@ -184,7 +239,9 @@ class PowerUp:
             "expand": GREEN,
             "shrink": RED,
             "life": YELLOW,
-            "power_ball": ORANGE
+            "power_ball": ORANGE,
+            "speed_up": LIGHT_BLUE,
+            "speed_down": PURPLE
         }
     
     def move(self) -> None:
@@ -205,7 +262,9 @@ class PowerUp:
                 "expand": "+",
                 "shrink": "-",
                 "life": "♥",
-                "power_ball": "★"
+                "power_ball": "★",
+                "speed_up": "↑",
+                "speed_down": "↓"
             }
             text = font.render(symbols[self.type], True, WHITE)
             text_rect = text.get_rect(center=self.rect.center)
@@ -221,6 +280,10 @@ class PowerUp:
             paddle.lives += 1
         elif self.type == "power_ball":
             ball.power_ball = True
+        elif self.type == "speed_up":
+            ball.increase_speed(1.2)
+        elif self.type == "speed_down":
+            ball.decrease_speed(0.8)
 
 class Particle:
     """Класс для частиц эффектов"""
@@ -254,16 +317,100 @@ class Particle:
                              (int(self.size), int(self.size)), int(self.size))
             screen.blit(particle_surface, (int(self.x - self.size), int(self.y - self.size)))
 
+class SpeedSelector:
+    """Класс для выбора скорости в меню"""
+    
+    def __init__(self, x: int, y: int, width: int, height: int):
+        self.rect = pygame.Rect(x, y, width, height)
+        self.options = [
+            {"name": "Очень медленно", "multiplier": 0.5},
+            {"name": "Медленно", "multiplier": 0.75},
+            {"name": "Нормально", "multiplier": 1.0},
+            {"name": "Быстро", "multiplier": 1.25},
+            {"name": "Очень быстро", "multiplier": 1.5}
+        ]
+        self.selected_index = 2  # По умолчанию "Нормально"
+        self.visible = False
+        self.button_height = 40
+        self.spacing = 5
+    
+    def draw(self, screen: pygame.Surface) -> None:
+        """Отрисовка селектора скорости"""
+        if not self.visible:
+            return
+        
+        # Фон
+        pygame.draw.rect(screen, (50, 50, 50), self.rect)
+        pygame.draw.rect(screen, WHITE, self.rect, 2)
+        
+        # Заголовок
+        font = pygame.font.Font(None, 28)
+        title = font.render("Выбор скорости мяча", True, WHITE)
+        title_rect = title.get_rect(center=(self.rect.centerx, self.rect.top + 20))
+        screen.blit(title, title_rect)
+        
+        # Кнопки выбора
+        for i, option in enumerate(self.options):
+            button_rect = pygame.Rect(
+                self.rect.x + 10,
+                self.rect.top + 50 + i * (self.button_height + self.spacing),
+                self.rect.width - 20,
+                self.button_height
+            )
+            
+            # Цвет кнопки
+            color = LIGHT_BLUE if i == self.selected_index else GRAY
+            
+            pygame.draw.rect(screen, color, button_rect)
+            pygame.draw.rect(screen, WHITE, button_rect, 2)
+            
+            text = font.render(option["name"], True, BLACK if i == self.selected_index else WHITE)
+            text_rect = text.get_rect(center=button_rect.center)
+            screen.blit(text, text_rect)
+    
+    def handle_click(self, pos: Tuple[int, int]) -> Optional[float]:
+        """Обработка клика по селектору"""
+        if not self.visible:
+            return None
+        
+        for i, option in enumerate(self.options):
+            button_rect = pygame.Rect(
+                self.rect.x + 10,
+                self.rect.top + 50 + i * (self.button_height + self.spacing),
+                self.rect.width - 20,
+                self.button_height
+            )
+            
+            if button_rect.collidepoint(pos):
+                self.selected_index = i
+                self.visible = False
+                return option["multiplier"]
+        
+        return None
+    
+    def show(self) -> None:
+        """Показать селектор"""
+        self.visible = True
+    
+    def hide(self) -> None:
+        """Скрыть селектор"""
+        self.visible = False
+    
+    def get_selected_speed(self) -> float:
+        """Получить выбранную скорость"""
+        return self.options[self.selected_index]["multiplier"]
+
 class Game:
     """Основной класс игры"""
     
     def __init__(self):
         self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
-        pygame.display.set_caption("Арканоид")
+        pygame.display.set_caption("Арканоид - Управление скоростью")
         self.clock = pygame.time.Clock()
         self.font = pygame.font.Font(None, 36)
         self.small_font = pygame.font.Font(None, 24)
         
+        self.speed_selector = SpeedSelector(200, 150, 400, 300)
         self.reset_game()
     
     def reset_game(self) -> None:
@@ -272,12 +419,15 @@ class Game:
         self.ball = Ball(self.paddle.rect.centerx, self.paddle.rect.top - 10)
         self.ball.sticky = True
         
+        # Установка скорости из селектора
+        self.ball.set_speed_multiplier(self.speed_selector.get_selected_speed())
+        
         self.bricks: List[Brick] = []
         self.power_ups: List[PowerUp] = []
         self.particles: List[Particle] = []
         
         self.level = 1
-        self.game_state = "playing"  # "playing", "game_over", "level_complete"
+        self.game_state = "playing"  # "playing", "game_over", "level_complete", "menu"
         self.create_level()
     
     def create_level(self) -> None:
@@ -309,17 +459,35 @@ class Game:
                 sys.exit()
             
             if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE and self.ball.sticky:
+                if event.key == pygame.K_SPACE and self.ball.sticky and self.game_state == "playing":
                     self.ball.launch()
                 elif event.key == pygame.K_r and self.game_state != "playing":
                     self.reset_game()
+                elif event.key == pygame.K_v and self.game_state == "playing":
+                    # Переключение видимости селектора скорости
+                    if self.speed_selector.visible:
+                        self.speed_selector.hide()
+                    else:
+                        self.speed_selector.show()
+                elif event.key == pygame.K_1 and self.game_state == "playing":
+                    self.ball.decrease_speed(0.8)
+                elif event.key == pygame.K_2 and self.game_state == "playing":
+                    self.ball.increase_speed(1.2)
+                elif event.key == pygame.K_0 and self.game_state == "playing":
+                    self.ball.reset_speed()
             
-            if event.type == pygame.MOUSEBUTTONDOWN and self.ball.sticky:
-                self.ball.launch()
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                if self.speed_selector.visible:
+                    # Обработка выбора скорости
+                    selected_speed = self.speed_selector.handle_click(event.pos)
+                    if selected_speed is not None and self.game_state == "playing":
+                        self.ball.set_speed_multiplier(selected_speed)
+                elif self.ball.sticky and self.game_state == "playing":
+                    self.ball.launch()
     
     def update(self) -> None:
         """Обновление состояния игры"""
-        if self.game_state != "playing":
+        if self.game_state != "playing" or self.speed_selector.visible:
             return
         
         # Управление ракеткой
@@ -415,15 +583,28 @@ class Game:
         score_text = self.font.render(f"Счет: {self.paddle.score}", True, WHITE)
         lives_text = self.font.render(f"Жизни: {self.paddle.lives}", True, WHITE)
         level_text = self.font.render(f"Уровень: {self.level}", True, WHITE)
+        speed_text = self.small_font.render(f"Скорость: {self.ball.get_speed_level()}", True, LIGHT_BLUE)
         
         self.screen.blit(score_text, (10, 10))
         self.screen.blit(lives_text, (SCREEN_WIDTH - 150, 10))
         self.screen.blit(level_text, (SCREEN_WIDTH // 2 - 60, 10))
+        self.screen.blit(speed_text, (10, SCREEN_HEIGHT - 60))
         
-        # Сообщения
-        if self.ball.sticky:
+        # Сообщения управления
+        if self.ball.sticky and self.game_state == "playing":
             message = self.small_font.render("Нажмите ПРОБЕЛ или ЛКМ для запуска мяча", True, YELLOW)
             self.screen.blit(message, (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT - 30))
+        
+        controls_text = [
+            "V - Выбор скорости",
+            "1 - Медленнее",
+            "2 - Быстрее", 
+            "0 - Сброс скорости"
+        ]
+        
+        for i, text in enumerate(controls_text):
+            control = self.small_font.render(text, True, GRAY)
+            self.screen.blit(control, (SCREEN_WIDTH - 200, SCREEN_HEIGHT - 120 + i * 25))
         
         if self.game_state == "game_over":
             overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
@@ -438,6 +619,9 @@ class Game:
             self.screen.blit(game_over_text, (SCREEN_WIDTH // 2 - 100, SCREEN_HEIGHT // 2 - 50))
             self.screen.blit(score_text, (SCREEN_WIDTH // 2 - 120, SCREEN_HEIGHT // 2))
             self.screen.blit(restart_text, (SCREEN_WIDTH // 2 - 120, SCREEN_HEIGHT // 2 + 50))
+        
+        # Отрисовка селектора скорости
+        self.speed_selector.draw(self.screen)
         
         pygame.display.flip()
     
